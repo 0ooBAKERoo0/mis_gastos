@@ -5,6 +5,7 @@ import 'package:mis_gastos/core/iconos.dart';
 import 'package:mis_gastos/core/widgets/selector_mes.dart';
 import 'package:mis_gastos/data/database.dart';
 import 'package:mis_gastos/data/providers.dart';
+import 'package:mis_gastos/features/ajustes/ajustes_screen.dart';
 import 'package:mis_gastos/features/movimientos/agregar_movimiento_screen.dart';
 
 /// Pestaña Movimientos: resumen del mes y lista.
@@ -17,7 +18,19 @@ class InicioScreen extends ConsumerWidget {
     final movimientos = ref.watch(movimientosDelMesProvider(mes));
 
     return Scaffold(
-      appBar: AppBar(centerTitle: true, title: const SelectorMes()),
+      appBar: AppBar(
+        centerTitle: true,
+        title: const SelectorMes(),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.settings),
+            tooltip: 'Ajustes',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const AjustesScreen()),
+            ),
+          ),
+        ],
+      ),
       body: movimientos.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(child: Text('Error: $e')),

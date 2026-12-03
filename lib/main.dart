@@ -2,24 +2,27 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:mis_gastos/data/providers.dart';
 import 'package:mis_gastos/features/principal/pantalla_principal.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // Carga los nombres de meses y días en español.
   await initializeDateFormatting('es_MX');
-  // ProviderScope es lo que hace funcionar Riverpod en toda la app.
   runApp(const ProviderScope(child: MisGastosApp()));
 }
 
-class MisGastosApp extends StatelessWidget {
+class MisGastosApp extends ConsumerWidget {
   const MisGastosApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Sistema, claro u oscuro, según lo elegido en Ajustes.
+    final tema = ref.watch(temaProvider).value ?? ThemeMode.system;
+
     return MaterialApp(
       title: 'Mis gastos',
       debugShowCheckedModeBanner: false,
+      themeMode: tema,
       theme: ThemeData(colorSchemeSeed: Colors.teal, brightness: Brightness.light),
       darkTheme: ThemeData(colorSchemeSeed: Colors.teal, brightness: Brightness.dark),
       locale: const Locale('es', 'MX'),

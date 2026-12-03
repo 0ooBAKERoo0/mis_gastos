@@ -13,10 +13,16 @@ class Cuentas extends Table {
   TextColumn get nombre => text().withLength(min: 1, max: 50)();
 
   /// Saldo con el que empieza la cuenta, en centavos.
+  /// En tarjetas de crédito es negativo: lo que debías al darla de alta.
   IntColumn get saldoInicial => integer().withDefault(const Constant(0))();
 
-  /// efectivo, debito, credito o ahorro. (Nueva en la versión 2)
+  /// efectivo, debito, credito o ahorro. (Versión 2)
   TextColumn get tipo => text().withDefault(const Constant('efectivo'))();
+
+  /// Solo para tarjetas de crédito. (Versión 3)
+  IntColumn get limiteCredito => integer().nullable()();
+  IntColumn get diaCorte => integer().nullable()();
+  IntColumn get diaPago => integer().nullable()();
 }
 
 /// Categorías de gasto o de ingreso (Comida, Pasajes, Sueldo...).
@@ -25,11 +31,7 @@ class Categorias extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get nombre => text().withLength(min: 1, max: 40)();
   BoolColumn get esIngreso => boolean().withDefault(const Constant(false))();
-
-  /// Clave del ícono. Ver lib/core/iconos.dart.
   TextColumn get icono => text()();
-
-  /// Color en formato 0xAARRGGBB.
   IntColumn get color => integer()();
 }
 
@@ -47,8 +49,7 @@ class Movimientos extends Table {
   TextColumn get nota => text().nullable()();
 }
 
-/// Dinero que pasas de una cuenta a otra. No cuenta como gasto ni ingreso.
-/// (Nueva en la versión 2)
+/// Dinero que pasas de una cuenta a otra. (Versión 2)
 @DataClassName('Transferencia')
 class Transferencias extends Table {
   IntColumn get id => integer().autoIncrement()();
@@ -59,8 +60,7 @@ class Transferencias extends Table {
   TextColumn get nota => text().nullable()();
 }
 
-/// Límite mensual de gasto por categoría. Una fila por categoría.
-/// (Nueva en la versión 2)
+/// Límite mensual de gasto por categoría. (Versión 2)
 @DataClassName('Presupuesto')
 class Presupuestos extends Table {
   IntColumn get categoriaId => integer().references(Categorias, #id)();
@@ -70,8 +70,7 @@ class Presupuestos extends Table {
   Set<Column> get primaryKey => {categoriaId};
 }
 
-/// Metas de ahorro y apartados (Ahorros, Imprevistos...).
-/// (Nueva en la versión 2)
+/// Metas de ahorro y apartados. (Versión 2)
 @DataClassName('Meta')
 class Metas extends Table {
   IntColumn get id => integer().autoIncrement()();
@@ -82,12 +81,49 @@ class Metas extends Table {
   IntColumn get color => integer().withDefault(const Constant(0xFF00897B))();
 }
 
+/// Pagos o ingresos que se repiten solos (renta, internet, sueldo). (Versión 3)
+@DataClassName('Recurrente')
+class Recurrentes extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get nombre => text().withLength(min: 1, max: 50)();
+  IntColumn get cuentaId => integer().references(Cuentas, #id)();
+  IntColumn get categoriaId => integer().references(Categorias, #id)();
+  BoolColumn get esIngreso => boolean()();
+  IntColumn get monto => integer()();
+
+  /// semanal, quincenal o mensual.
+  TextColumn get frecuencia => text()();
+
+  /// Día del mes original (para pagos mensuales el día 31, por ejemplo).
+  IntColumn get diaBase => integer()();
+
+  /// Cuándo toca registrar el siguiente.
+  DateTimeColumn get proximaFecha => dateTime()();
+  BoolColumn get activo => boolean().withDefault(const Constant(true))();
+}
+
+/// Ajustes de la app (tema, etc.) como pares clave-valor. (Versión 3)
+@DataClassName('Preferencia')
+class Preferencias extends Table {
+  TextColumn get clave => text()();
+  TextColumn get valor => text()();
+
+  @override
+  Set<Column> get primaryKey => {clave};
+}
+
 // ─────────────────────── CLASES DE APOYO ───────────────────────
 
-/// Un movimiento con su categoría y su cuenta, para mostrarlo en la lista.
 class MovimientoConCategoria {
   const MovimientoConCategoria(this.movimiento, this.categoria, this.cuenta);
   final Movimiento movimiento;
+  final Categoria categoria;
+  final Cuenta cuenta;
+}
+
+class RecurrenteConDetalle {
+  const RecurrenteConDetalle(this.recurrente, this.categoria, this.cuenta);
+  final Recurrente recurrente;
   final Categoria categoria;
   final Cuenta cuenta;
 }
@@ -98,12 +134,25 @@ class CuentaConSaldo {
     required this.id,
     required this.nombre,
     required this.tipo,
+    required this.saldoInicial,
     required this.saldo,
+    this.limiteCredito,
+    this.diaCorte,
+    this.diaPago,
   });
   final int id;
   final String nombre;
   final String tipo;
+  final int saldoInicial;
   final int saldo;
+  final int? limiteCredito;
+  final int? diaCorte;
+  final int? diaPago;
+
+  bool get esCredito => tipo == 'credito';
+
+  /// Lo que debes en una tarjeta de crédito (positivo).
+  int get deuda => saldo < 0 ? -saldo : 0;
 }
 
 /// Primer día del mes y primer día del mes siguiente.
@@ -112,29 +161,71 @@ class CuentaConSaldo {
       fin: DateTime(fecha.year, fecha.month + 1, 1),
     );
 
+int _ultimoDia(int anio, int mes) => DateTime(anio, mes + 1, 0).day;
+
+/// La próxima fecha (hoy o después) que cae en el [dia] del mes.
+/// Si el mes no tiene ese día (ej. 31 en febrero), usa el último día.
+DateTime proximoDiaDelMes(int dia, [DateTime? desde]) {
+  final hoy = desde ?? DateTime.now();
+  final base = DateTime(hoy.year, hoy.month, hoy.day);
+  DateTime enMes(int anio, int mes) {
+    final normal = DateTime(anio, mes, 1); // normaliza mes 13 -> enero
+    final ultimo = _ultimoDia(normal.year, normal.month);
+    return DateTime(normal.year, normal.month, dia > ultimo ? ultimo : dia);
+  }
+
+  final esteMes = enMes(hoy.year, hoy.month);
+  return esteMes.isBefore(base) ? enMes(hoy.year, hoy.month + 1) : esteMes;
+}
+
+/// Calcula la fecha siguiente de un pago recurrente.
+DateTime siguienteFecha(DateTime fecha, String frecuencia, int diaBase) {
+  switch (frecuencia) {
+    case 'semanal':
+      return DateTime(fecha.year, fecha.month, fecha.day + 7);
+    case 'quincenal':
+      // Quincenas a la mexicana: día 15 y último día del mes.
+      final ultimo = _ultimoDia(fecha.year, fecha.month);
+      if (fecha.day < 15) return DateTime(fecha.year, fecha.month, 15);
+      if (fecha.day < ultimo) return DateTime(fecha.year, fecha.month, ultimo);
+      return DateTime(fecha.year, fecha.month + 1, 15);
+    default: // mensual
+      final siguiente = DateTime(fecha.year, fecha.month + 1, 1);
+      final ultimo = _ultimoDia(siguiente.year, siguiente.month);
+      return DateTime(siguiente.year, siguiente.month, diaBase > ultimo ? ultimo : diaBase);
+  }
+}
+
 // ─────────────────────────── BASE DE DATOS ───────────────────────────
 
 @DriftDatabase(
-  tables: [Cuentas, Categorias, Movimientos, Transferencias, Presupuestos, Metas],
+  tables: [
+    Cuentas,
+    Categorias,
+    Movimientos,
+    Transferencias,
+    Presupuestos,
+    Metas,
+    Recurrentes,
+    Preferencias,
+  ],
 )
 class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor])
       : super(executor ?? driftDatabase(name: 'mis_gastos'));
 
-  /// Versión 1 = Fase 1. Versión 2 = Fase 2 (cuentas con tipo,
-  /// transferencias, presupuestos y metas).
+  /// 1 = Fase 1 · 2 = Fase 2 · 3 = Fase 3A (crédito, recurrentes, preferencias).
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
-        // Instalación nueva: crea todo desde cero.
         onCreate: (m) async {
           await m.createAll();
           await _cuentaYCategoriasIniciales();
           await _metasIniciales();
         },
-        // Ya tenías la app instalada: agrega solo lo nuevo, sin borrar tus datos.
+        // Cada bloque agrega lo de su versión, sin borrar tus datos.
         onUpgrade: (m, from, to) async {
           if (from < 2) {
             await m.addColumn(cuentas, cuentas.tipo);
@@ -142,6 +233,13 @@ class AppDatabase extends _$AppDatabase {
             await m.createTable(presupuestos);
             await m.createTable(metas);
             await _metasIniciales();
+          }
+          if (from < 3) {
+            await m.addColumn(cuentas, cuentas.limiteCredito);
+            await m.addColumn(cuentas, cuentas.diaCorte);
+            await m.addColumn(cuentas, cuentas.diaPago);
+            await m.createTable(recurrentes);
+            await m.createTable(preferencias);
           }
         },
         beforeOpen: (details) async {
@@ -154,7 +252,6 @@ class AppDatabase extends _$AppDatabase {
 
     await batch((b) {
       b.insertAll(categorias, [
-        // Gastos
         CategoriasCompanion.insert(nombre: 'Comida', icono: 'comida', color: 0xFFEF6C00),
         CategoriasCompanion.insert(nombre: 'Pasajes', icono: 'pasajes', color: 0xFF1E88E5),
         CategoriasCompanion.insert(nombre: 'Pagos', icono: 'pagos', color: 0xFF8E24AA),
@@ -163,7 +260,6 @@ class AppDatabase extends _$AppDatabase {
         CategoriasCompanion.insert(nombre: 'Entretenimiento', icono: 'entretenimiento', color: 0xFF00897B),
         CategoriasCompanion.insert(nombre: 'Compras', icono: 'compras', color: 0xFFD81B60),
         CategoriasCompanion.insert(nombre: 'Otros', icono: 'otros', color: 0xFF757575),
-        // Ingresos
         CategoriasCompanion.insert(
             nombre: 'Sueldo', icono: 'sueldo', color: 0xFF2E7D32, esIngreso: const Value(true)),
         CategoriasCompanion.insert(
@@ -172,7 +268,6 @@ class AppDatabase extends _$AppDatabase {
     });
   }
 
-  /// Las dos metas de tu Excel: Ahorros ($1,500) e Imprevistos ($1,000).
   Future<void> _metasIniciales() async {
     await batch((b) {
       b.insertAll(metas, [
@@ -200,7 +295,8 @@ class AppDatabase extends _$AppDatabase {
   /// Saldo = saldo inicial + ingresos − gastos − lo que sale + lo que entra.
   Stream<List<CuentaConSaldo>> verCuentasConSaldo() {
     return customSelect(
-      'SELECT c.id, c.nombre, c.tipo, c.saldo_inicial '
+      'SELECT c.id, c.nombre, c.tipo, c.saldo_inicial, c.limite_credito, '
+      'c.dia_corte, c.dia_pago, c.saldo_inicial '
       '+ COALESCE((SELECT SUM(CASE WHEN m.es_ingreso = 1 THEN m.monto ELSE -m.monto END) '
       'FROM movimientos m WHERE m.cuenta_id = c.id), 0) '
       '- COALESCE((SELECT SUM(t.monto) FROM transferencias t WHERE t.origen_id = c.id), 0) '
@@ -213,7 +309,11 @@ class AppDatabase extends _$AppDatabase {
               id: f.read<int>('id'),
               nombre: f.read<String>('nombre'),
               tipo: f.read<String>('tipo'),
+              saldoInicial: f.read<int>('saldo_inicial'),
               saldo: f.read<int>('saldo'),
+              limiteCredito: f.readNullable<int>('limite_credito'),
+              diaCorte: f.readNullable<int>('dia_corte'),
+              diaPago: f.readNullable<int>('dia_pago'),
             ),
         ]);
   }
@@ -224,12 +324,58 @@ class AppDatabase extends _$AppDatabase {
     required String nombre,
     required String tipo,
     required int saldoInicial,
+    int? limiteCredito,
+    int? diaCorte,
+    int? diaPago,
   }) {
     return into(cuentas).insert(CuentasCompanion.insert(
       nombre: nombre,
       tipo: Value(tipo),
       saldoInicial: Value(saldoInicial),
+      limiteCredito: Value(limiteCredito),
+      diaCorte: Value(diaCorte),
+      diaPago: Value(diaPago),
     ));
+  }
+
+  Future<void> actualizarCuenta({
+    required int id,
+    required String nombre,
+    required String tipo,
+    required int saldoInicial,
+    int? limiteCredito,
+    int? diaCorte,
+    int? diaPago,
+  }) async {
+    await (update(cuentas)..where((t) => t.id.equals(id))).write(CuentasCompanion(
+      nombre: Value(nombre),
+      tipo: Value(tipo),
+      saldoInicial: Value(saldoInicial),
+      limiteCredito: Value(limiteCredito),
+      diaCorte: Value(diaCorte),
+      diaPago: Value(diaPago),
+    ));
+  }
+
+  /// Regresa null si se borró, o el motivo por el que no se pudo.
+  Future<String?> borrarCuenta(int id) async {
+    final todas = await select(cuentas).get();
+    if (todas.length <= 1) return 'Debe quedar al menos una cuenta';
+
+    final enMovimientos =
+        await (select(movimientos)..where((t) => t.cuentaId.equals(id))..limit(1)).get();
+    final enTransferencias = await (select(transferencias)
+          ..where((t) => t.origenId.equals(id) | t.destinoId.equals(id))
+          ..limit(1))
+        .get();
+    final enRecurrentes =
+        await (select(recurrentes)..where((t) => t.cuentaId.equals(id))..limit(1)).get();
+    if (enMovimientos.isNotEmpty || enTransferencias.isNotEmpty || enRecurrentes.isNotEmpty) {
+      return 'No se puede borrar: tiene movimientos, transferencias o pagos recurrentes';
+    }
+
+    await (delete(cuentas)..where((t) => t.id.equals(id))).go();
+    return null;
   }
 
   Future<int> transferir({
@@ -257,29 +403,48 @@ class AppDatabase extends _$AppDatabase {
         .watch();
   }
 
-  Stream<List<MovimientoConCategoria>> verMovimientosDelMes(DateTime mes) {
-    final r = rangoDelMes(mes);
+  /// Movimientos con su categoría y cuenta, opcionalmente entre dos fechas.
+    JoinedSelectStatement<HasResultSet, dynamic> _conDetalle({
+    DateTime? inicio,
+    DateTime? fin,
+  }) {
     final consulta = select(movimientos).join([
       innerJoin(categorias, categorias.id.equalsExp(movimientos.categoriaId)),
       innerJoin(cuentas, cuentas.id.equalsExp(movimientos.cuentaId)),
-    ])
-      ..where(movimientos.fecha.isBiggerOrEqualValue(r.inicio) &
-          movimientos.fecha.isSmallerThanValue(r.fin))
-      ..orderBy([
-        OrderingTerm.desc(movimientos.fecha),
-        OrderingTerm.desc(movimientos.id),
-      ]);
-
-    return consulta.watch().map((filas) => filas
-        .map((f) => MovimientoConCategoria(
-              f.readTable(movimientos),
-              f.readTable(categorias),
-              f.readTable(cuentas),
-            ))
-        .toList());
+    ]);
+    if (inicio != null && fin != null) {
+      consulta.where(movimientos.fecha.isBiggerOrEqualValue(inicio) &
+          movimientos.fecha.isSmallerThanValue(fin));
+    }
+    consulta.orderBy([
+      OrderingTerm.desc(movimientos.fecha),
+      OrderingTerm.desc(movimientos.id),
+    ]);
+    return consulta;
   }
 
-  /// Para la gráfica de barras de varios meses.
+  List<MovimientoConCategoria> _mapear(List<TypedResult> filas) => [
+        for (final f in filas)
+          MovimientoConCategoria(
+            f.readTable(movimientos),
+            f.readTable(categorias),
+            f.readTable(cuentas),
+          ),
+      ];
+
+  Stream<List<MovimientoConCategoria>> verMovimientosDelMes(DateTime mes) {
+    final r = rangoDelMes(mes);
+    return _conDetalle(inicio: r.inicio, fin: r.fin).watch().map(_mapear);
+  }
+
+  /// Para exportar. Sin fechas = todos los movimientos.
+  Future<List<MovimientoConCategoria>> movimientosConDetalle({
+    DateTime? inicio,
+    DateTime? fin,
+  }) async {
+    return _mapear(await _conDetalle(inicio: inicio, fin: fin).get());
+  }
+
   Stream<List<Movimiento>> verMovimientosEntre(DateTime inicio, DateTime fin) {
     return (select(movimientos)
           ..where((t) => t.fecha.isBiggerOrEqualValue(inicio) & t.fecha.isSmallerThanValue(fin)))
@@ -301,7 +466,7 @@ class AppDatabase extends _$AppDatabase {
 
   Future<void> guardarPresupuesto(int categoriaId, int limite) async {
     await into(presupuestos).insertOnConflictUpdate(
-        PresupuestosCompanion.insert(categoriaId: Value(categoriaId), montoLimite: limite),
+      PresupuestosCompanion.insert(categoriaId: Value(categoriaId), montoLimite: limite),
     );
   }
 
@@ -315,7 +480,6 @@ class AppDatabase extends _$AppDatabase {
     return p?.montoLimite;
   }
 
-  /// Total gastado en una categoría durante el mes de [fecha].
   Future<int> gastadoEnCategoria(int categoriaId, DateTime fecha) async {
     final r = rangoDelMes(fecha);
     final suma = movimientos.monto.sum();
@@ -336,7 +500,6 @@ class AppDatabase extends _$AppDatabase {
   Future<int> crearMeta(String nombre, int objetivo) =>
       into(metas).insert(MetasCompanion.insert(nombre: nombre, objetivo: objetivo));
 
-  /// [cambio] positivo = agregar dinero, negativo = retirar. Nunca baja de 0.
   Future<void> moverEnMeta(Meta meta, int cambio) async {
     final suma = meta.ahorrado + cambio;
     final nuevo = suma < 0 ? 0 : suma;
@@ -351,5 +514,100 @@ class AppDatabase extends _$AppDatabase {
 
   Future<void> borrarMeta(int id) async {
     await (delete(metas)..where((t) => t.id.equals(id))).go();
+  }
+
+  // ─────────── Pagos recurrentes ───────────
+
+  Stream<List<RecurrenteConDetalle>> verRecurrentes() {
+    final consulta = select(recurrentes).join([
+      innerJoin(categorias, categorias.id.equalsExp(recurrentes.categoriaId)),
+      innerJoin(cuentas, cuentas.id.equalsExp(recurrentes.cuentaId)),
+    ])
+      ..orderBy([OrderingTerm.asc(recurrentes.proximaFecha)]);
+    return consulta.watch().map((filas) => [
+          for (final f in filas)
+            RecurrenteConDetalle(
+              f.readTable(recurrentes),
+              f.readTable(categorias),
+              f.readTable(cuentas),
+            ),
+        ]);
+  }
+
+  Future<int> crearRecurrente({
+    required String nombre,
+    required int cuentaId,
+    required int categoriaId,
+    required bool esIngreso,
+    required int monto,
+    required String frecuencia,
+    required DateTime primeraFecha,
+  }) {
+    final fecha = DateTime(primeraFecha.year, primeraFecha.month, primeraFecha.day);
+    return into(recurrentes).insert(RecurrentesCompanion.insert(
+      nombre: nombre,
+      cuentaId: cuentaId,
+      categoriaId: categoriaId,
+      esIngreso: esIngreso,
+      monto: monto,
+      frecuencia: frecuencia,
+      diaBase: fecha.day,
+      proximaFecha: fecha,
+    ));
+  }
+
+  Future<void> activarRecurrente(int id, bool activo) async {
+    await (update(recurrentes)..where((t) => t.id.equals(id)))
+        .write(RecurrentesCompanion(activo: Value(activo)));
+  }
+
+  Future<void> borrarRecurrente(int id) async {
+    await (delete(recurrentes)..where((t) => t.id.equals(id))).go();
+  }
+
+  /// Registra todos los pagos recurrentes que ya tocaban (hoy o antes).
+  /// Se llama al abrir la app. Regresa cuántos movimientos creó.
+  Future<int> generarRecurrentes() async {
+    final ahora = DateTime.now();
+    final pendientes = await (select(recurrentes)
+          ..where((r) => r.activo.equals(true) & r.proximaFecha.isSmallerOrEqualValue(ahora)))
+        .get();
+
+    var creados = 0;
+    await transaction(() async {
+      for (final r in pendientes) {
+        var fecha = r.proximaFecha;
+        var vueltas = 0; // por seguridad, máximo 60 de golpe
+        while (!fecha.isAfter(ahora) && vueltas < 60) {
+          await into(movimientos).insert(MovimientosCompanion.insert(
+            cuentaId: r.cuentaId,
+            categoriaId: r.categoriaId,
+            esIngreso: r.esIngreso,
+            monto: r.monto,
+            fecha: fecha,
+            nota: Value(r.nombre),
+          ));
+          creados++;
+          vueltas++;
+          fecha = siguienteFecha(fecha, r.frecuencia, r.diaBase);
+        }
+        await (update(recurrentes)..where((t) => t.id.equals(r.id)))
+            .write(RecurrentesCompanion(proximaFecha: Value(fecha)));
+      }
+    });
+    return creados;
+  }
+
+  // ─────────── Preferencias ───────────
+
+  Stream<String?> verPreferencia(String clave) =>
+      (select(preferencias)..where((p) => p.clave.equals(clave)))
+          .watchSingleOrNull()
+          .map((p) => p?.valor);
+
+  Future<void> guardarPreferencia(String clave, String valor) async {
+    await into(preferencias).insertOnConflictUpdate(
+      PreferenciasCompanion.insert(clave: clave, valor: valor),
+    );
   }
 }

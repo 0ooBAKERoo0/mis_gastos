@@ -4,9 +4,11 @@ import 'package:mis_gastos/core/formato.dart';
 import 'package:mis_gastos/core/iconos.dart';
 import 'package:mis_gastos/data/database.dart';
 import 'package:mis_gastos/data/providers.dart';
+import 'package:mis_gastos/features/cuentas/dialogo_cuenta.dart';
 import 'package:mis_gastos/features/cuentas/transferencia_screen.dart';
 
 /// Pestaña Cuentas: saldo de cada cuenta, total y lo disponible.
+/// Toca una cuenta para editarla o borrarla.
 class CuentasScreen extends ConsumerWidget {
   const CuentasScreen({super.key});
 
@@ -21,7 +23,7 @@ class CuentasScreen extends ConsumerWidget {
         actions: [
           IconButton(
             icon: const Icon(Icons.swap_horiz),
-            tooltip: 'Transferir entre cuentas',
+            tooltip: 'Transferir o pagar tarjeta',
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => const TransferenciaScreen()),
             ),
@@ -64,20 +66,7 @@ class CuentasScreen extends ConsumerWidget {
                   ),
                 ),
               ),
-              for (final c in lista)
-                ListTile(
-                  leading: CircleAvatar(child: Icon(iconoDeCuenta(c.tipo))),
-                  title: Text(c.nombre),
-                  subtitle: Text(tiposCuenta[c.tipo] ?? c.tipo),
-                  trailing: Text(
-                    formatoMoneda(c.saldo),
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 16,
-                      color: c.saldo < 0 ? Colors.red : null,
-                    ),
-                  ),
-                ),
+              for (final c in lista) _FilaCuenta(cuenta: c),
             ],
           );
         },
@@ -86,7 +75,7 @@ class CuentasScreen extends ConsumerWidget {
         heroTag: null,
         onPressed: () => showDialog<void>(
           context: context,
-          builder: (_) => const _DialogoNuevaCuenta(),
+          builder: (_) => const DialogoCuenta(),
         ),
         icon: const Icon(Icons.add),
         label: const Text('Cuenta'),
@@ -95,77 +84,64 @@ class CuentasScreen extends ConsumerWidget {
   }
 }
 
-class _DialogoNuevaCuenta extends ConsumerStatefulWidget {
-  const _DialogoNuevaCuenta();
-
-  @override
-  ConsumerState<_DialogoNuevaCuenta> createState() => _DialogoNuevaCuentaState();
-}
-
-class _DialogoNuevaCuentaState extends ConsumerState<_DialogoNuevaCuenta> {
-  final _nombreCtrl = TextEditingController();
-  final _saldoCtrl = TextEditingController();
-  String _tipo = 'debito';
-
-  @override
-  void dispose() {
-    _nombreCtrl.dispose();
-    _saldoCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _guardar() async {
-    final nombre = _nombreCtrl.text.trim();
-    if (nombre.isEmpty) return;
-    await ref.read(databaseProvider).crearCuenta(
-          nombre: nombre,
-          tipo: _tipo,
-          saldoInicial: textoACentavos(_saldoCtrl.text) ?? 0,
-        );
-    if (!mounted) return;
-    Navigator.of(context).pop();
-  }
+class _FilaCuenta extends StatelessWidget {
+  const _FilaCuenta({required this.cuenta});
+  final CuentaConSaldo cuenta;
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Nueva cuenta'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextField(
-            controller: _nombreCtrl,
-            autofocus: true,
-            decoration: const InputDecoration(labelText: 'Nombre (ej. BBVA, Nu)'),
-          ),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<String>(
-            initialValue: _tipo,
-            decoration: const InputDecoration(labelText: 'Tipo'),
-            items: [
-              for (final t in tiposCuenta.entries)
-                DropdownMenuItem(value: t.key, child: Text(t.value)),
-            ],
-            onChanged: (valor) => setState(() => _tipo = valor ?? _tipo),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _saldoCtrl,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(
-              labelText: 'Saldo actual',
-              prefixText: r'$ ',
+    final c = cuenta;
+
+    // Tarjeta de crédito: lo que debes, cuánto te queda y cuándo pagar.
+    if (c.esCredito) {
+      final partes = <String>[
+        if (c.limiteCredito != null) 'Disponible ${formatoMoneda(c.limiteCredito! - c.deuda)}',
+        if (c.diaCorte != null) 'corte ${formatoDia(proximoDiaDelMes(c.diaCorte!))}',
+        if (c.diaPago != null) 'pagar antes del ${formatoDia(proximoDiaDelMes(c.diaPago!))}',
+      ];
+      return ListTile(
+        leading: CircleAvatar(child: Icon(iconoDeCuenta(c.tipo))),
+        title: Text(c.nombre),
+        subtitle: Text(partes.isEmpty ? 'Crédito' : partes.join(' · ')),
+        trailing: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            const Text('Debes', style: TextStyle(fontSize: 11)),
+            Text(
+              formatoMoneda(c.deuda),
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 16,
+                color: c.deuda > 0 ? Colors.red : null,
+              ),
             ),
-          ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancelar'),
+          ],
         ),
-        FilledButton(onPressed: _guardar, child: const Text('Guardar')),
-      ],
+        onTap: () => _editar(context),
+      );
+    }
+
+    return ListTile(
+      leading: CircleAvatar(child: Icon(iconoDeCuenta(c.tipo))),
+      title: Text(c.nombre),
+      subtitle: Text(tiposCuenta[c.tipo] ?? c.tipo),
+      trailing: Text(
+        formatoMoneda(c.saldo),
+        style: TextStyle(
+          fontWeight: FontWeight.bold,
+          fontSize: 16,
+          color: c.saldo < 0 ? Colors.red : null,
+        ),
+      ),
+      onTap: () => _editar(context),
+    );
+  }
+
+  void _editar(BuildContext context) {
+    showDialog<void>(
+      context: context,
+      builder: (_) => DialogoCuenta(cuenta: cuenta),
     );
   }
 }

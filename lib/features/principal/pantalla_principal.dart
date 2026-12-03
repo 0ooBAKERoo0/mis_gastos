@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mis_gastos/data/providers.dart';
 import 'package:mis_gastos/features/ahorros/metas_screen.dart';
 import 'package:mis_gastos/features/cuentas/cuentas_screen.dart';
 import 'package:mis_gastos/features/movimientos/inicio_screen.dart';
@@ -6,15 +8,32 @@ import 'package:mis_gastos/features/presupuestos/presupuestos_screen.dart';
 import 'package:mis_gastos/features/reportes/reportes_screen.dart';
 
 /// Pantalla con la barra de pestañas de abajo.
-class PantallaPrincipal extends StatefulWidget {
+class PantallaPrincipal extends ConsumerStatefulWidget {
   const PantallaPrincipal({super.key});
 
   @override
-  State<PantallaPrincipal> createState() => _PantallaPrincipalState();
+  ConsumerState<PantallaPrincipal> createState() => _PantallaPrincipalState();
 }
 
-class _PantallaPrincipalState extends State<PantallaPrincipal> {
+class _PantallaPrincipalState extends ConsumerState<PantallaPrincipal> {
   int _indice = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    // Al abrir la app, registra los pagos recurrentes que ya tocaban.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _generarRecurrentes());
+  }
+
+  Future<void> _generarRecurrentes() async {
+    final creados = await ref.read(databaseProvider).generarRecurrentes();
+    if (creados == 0 || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(creados == 1
+          ? 'Se registró 1 pago recurrente'
+          : 'Se registraron $creados pagos recurrentes'),
+    ));
+  }
 
   static const _pantallas = <Widget>[
     InicioScreen(),

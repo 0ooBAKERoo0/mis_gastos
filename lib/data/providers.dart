@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mis_gastos/data/database.dart';
 
@@ -51,4 +52,17 @@ final presupuestosProvider = StreamProvider<List<Presupuesto>>((ref) {
 
 final metasProvider = StreamProvider<List<Meta>>((ref) {
   return ref.watch(databaseProvider).verMetas();
+});
+
+final recurrentesProvider = StreamProvider<List<RecurrenteConDetalle>>((ref) {
+  return ref.watch(databaseProvider).verRecurrentes();
+});
+
+/// Tema elegido en Ajustes: sistema (por defecto), claro u oscuro.
+final temaProvider = StreamProvider<ThemeMode>((ref) {
+  return ref.watch(databaseProvider).verPreferencia('tema').map((valor) => switch (valor) {
+        'claro' => ThemeMode.light,
+        'oscuro' => ThemeMode.dark,
+        _ => ThemeMode.system,
+      });
 });
