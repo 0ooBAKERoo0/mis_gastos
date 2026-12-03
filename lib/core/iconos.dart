@@ -14,6 +14,25 @@ const iconosCategoria = <String, IconData>{
   'otros': Icons.category,
   'sueldo': Icons.work,
   'extra': Icons.attach_money,
+  // Metas
+  'ahorro': Icons.savings,
+  'imprevistos': Icons.health_and_safety,
+  'meta': Icons.flag,
 };
 
 IconData iconoDe(String clave) => iconosCategoria[clave] ?? Icons.category;
+
+/// Tipos de cuenta: clave -> nombre que ve el usuario.
+const tiposCuenta = <String, String>{
+  'efectivo': 'Efectivo',
+  'debito': 'Débito',
+  'credito': 'Crédito',
+  'ahorro': 'Ahorro',
+};
+
+IconData iconoDeCuenta(String tipo) => switch (tipo) {
+      'debito' => Icons.credit_card,
+      'credito' => Icons.credit_score,
+      'ahorro' => Icons.account_balance,
+      _ => Icons.payments,
+    };

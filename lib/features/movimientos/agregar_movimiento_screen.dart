@@ -22,6 +22,7 @@ class _AgregarMovimientoScreenState extends ConsumerState<AgregarMovimientoScree
   final _notaCtrl = TextEditingController();
   bool _esIngreso = false;
   int? _categoriaId;
+  int? _cuentaId; // null = la primera cuenta
   DateTime _fecha = DateTime.now();
   bool _guardando = false;
 
@@ -56,12 +57,12 @@ class _AgregarMovimientoScreenState extends ConsumerState<AgregarMovimientoScree
 
     setState(() => _guardando = true);
     final db = ref.read(databaseProvider);
-    final cuenta = await db.cuentaPrincipal();
+    final cuentaId = _cuentaId ?? (await db.cuentaPrincipal()).id;
     final nota = _notaCtrl.text.trim();
 
     await db.agregarMovimiento(
       MovimientosCompanion.insert(
-        cuentaId: cuenta.id,
+        cuentaId: cuentaId,
         categoriaId: categoriaId,
         esIngreso: _esIngreso,
         monto: centavos,
@@ -70,8 +71,31 @@ class _AgregarMovimientoScreenState extends ConsumerState<AgregarMovimientoScree
       ),
     );
 
+    // ¿Te pasaste del presupuesto de esta categoría?
+    String? aviso;
+    if (!_esIngreso) {
+      final limite = await db.limiteDe(categoriaId);
+      if (limite != null) {
+        final gastado = await db.gastadoEnCategoria(categoriaId, _fecha);
+        if (gastado > limite) {
+          aviso = 'Te pasaste del presupuesto: llevas ${formatoMoneda(gastado)} '
+              'de ${formatoMoneda(limite)}';
+        } else if (gastado >= limite * 0.8) {
+          aviso = 'Ya usaste el ${(gastado * 100 / limite).round()}% '
+              'del presupuesto de esta categoría';
+        }
+      }
+    }
+
     if (!mounted) return;
+    final avisos = ScaffoldMessenger.of(context);
     Navigator.of(context).pop();
+    if (aviso != null) {
+      avisos.showSnackBar(SnackBar(
+        content: Text(aviso),
+        duration: const Duration(seconds: 6),
+      ));
+    }
   }
 
   void _avisar(String texto) {
@@ -81,6 +105,7 @@ class _AgregarMovimientoScreenState extends ConsumerState<AgregarMovimientoScree
   @override
   Widget build(BuildContext context) {
     final categorias = ref.watch(categoriasProvider(_esIngreso));
+    final cuentas = ref.watch(cuentasProvider);
     final tema = Theme.of(context);
 
     return Scaffold(
@@ -96,7 +121,7 @@ class _AgregarMovimientoScreenState extends ConsumerState<AgregarMovimientoScree
             selected: {_esIngreso},
             onSelectionChanged: (seleccion) => setState(() {
               _esIngreso = seleccion.first;
-              _categoriaId = null; // las categorías cambian
+              _categoriaId = null;
             }),
           ),
           const SizedBox(height: 16),
@@ -128,6 +153,27 @@ class _AgregarMovimientoScreenState extends ConsumerState<AgregarMovimientoScree
                     label: Text(c.nombre),
                     selected: _categoriaId == c.id,
                     onSelected: (_) => setState(() => _categoriaId = c.id),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          Text('Cuenta', style: tema.textTheme.titleSmall),
+          const SizedBox(height: 8),
+          cuentas.when(
+            loading: () => const LinearProgressIndicator(),
+            error: (e, _) => Text('Error: $e'),
+            data: (lista) => Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final c in lista)
+                  ChoiceChip(
+                    showCheckmark: false,
+                    avatar: Icon(iconoDeCuenta(c.tipo), size: 18),
+                    label: Text(c.nombre),
+                    selected: (_cuentaId ?? lista.first.id) == c.id,
+                    onSelected: (_) => setState(() => _cuentaId = c.id),
                   ),
               ],
             ),

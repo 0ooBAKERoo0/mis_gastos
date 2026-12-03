@@ -2,55 +2,30 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mis_gastos/core/formato.dart';
 import 'package:mis_gastos/core/iconos.dart';
+import 'package:mis_gastos/core/widgets/selector_mes.dart';
 import 'package:mis_gastos/data/database.dart';
 import 'package:mis_gastos/data/providers.dart';
 import 'package:mis_gastos/features/movimientos/agregar_movimiento_screen.dart';
 
-/// Pantalla principal: mes, resumen (ingresos, gastos, saldo) y lista.
-class InicioScreen extends ConsumerStatefulWidget {
+/// Pestaña Movimientos: resumen del mes y lista.
+class InicioScreen extends ConsumerWidget {
   const InicioScreen({super.key});
 
   @override
-  ConsumerState<InicioScreen> createState() => _InicioScreenState();
-}
-
-class _InicioScreenState extends ConsumerState<InicioScreen> {
-  DateTime _mes = DateTime(DateTime.now().year, DateTime.now().month);
-
-  void _cambiarMes(int cuantos) {
-    setState(() => _mes = DateTime(_mes.year, _mes.month + cuantos));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final movimientos = ref.watch(movimientosDelMesProvider(_mes));
+  Widget build(BuildContext context, WidgetRef ref) {
+    final mes = ref.watch(mesSeleccionadoProvider);
+    final movimientos = ref.watch(movimientosDelMesProvider(mes));
 
     return Scaffold(
-      appBar: AppBar(
-        centerTitle: true,
-        title: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            IconButton(
-              icon: const Icon(Icons.chevron_left),
-              tooltip: 'Mes anterior',
-              onPressed: () => _cambiarMes(-1),
-            ),
-            Text(formatoMes(_mes)),
-            IconButton(
-              icon: const Icon(Icons.chevron_right),
-              tooltip: 'Mes siguiente',
-              onPressed: () => _cambiarMes(1),
-            ),
-          ],
-        ),
-      ),
+      appBar: AppBar(centerTitle: true, title: const SelectorMes()),
       body: movimientos.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(child: Text('Error: $e')),
         data: (lista) => _Contenido(lista: lista),
       ),
       floatingActionButton: FloatingActionButton.extended(
+        // heroTag null: hay varios botones flotantes en las pestañas.
+        heroTag: null,
         onPressed: () => Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => const AgregarMovimientoScreen()),
         ),
@@ -89,7 +64,7 @@ class _Contenido extends StatelessWidget {
                   ),
                 )
               : ListView.builder(
-                  padding: const EdgeInsets.only(bottom: 88), // espacio para el botón
+                  padding: const EdgeInsets.only(bottom: 88),
                   itemCount: lista.length,
                   itemBuilder: (context, i) => _FilaMovimiento(item: lista[i]),
                 ),
@@ -181,7 +156,6 @@ class _FilaMovimiento extends ConsumerWidget {
         child: const Icon(Icons.delete, color: Colors.white),
       ),
       onDismissed: (_) async {
-        // Se leen antes del await porque la fila desaparece al borrarse.
         final db = ref.read(databaseProvider);
         final avisos = ScaffoldMessenger.of(context);
         await db.borrarMovimiento(m.id);
@@ -202,7 +176,11 @@ class _FilaMovimiento extends ConsumerWidget {
         ),
         title: Text(c.nombre),
         subtitle: Text(
-          [formatoDia(m.fecha), if (nota != null && nota.isNotEmpty) nota].join(' · '),
+          [
+            formatoDia(m.fecha),
+            item.cuenta.nombre,
+            if (nota != null && nota.isNotEmpty) nota,
+          ].join(' · '),
         ),
         trailing: Text(
           '${m.esIngreso ? '+' : '-'}${formatoMoneda(m.monto)}',

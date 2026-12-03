@@ -8,15 +8,47 @@ final databaseProvider = Provider<AppDatabase>((ref) {
   return db;
 });
 
-/// Categorías de gasto (false) o de ingreso (true).
+/// El mes que estás viendo. Lo comparten Movimientos, Gráficas y Presupuestos.
+class MesSeleccionado extends Notifier<DateTime> {
+  @override
+  DateTime build() {
+    final hoy = DateTime.now();
+    return DateTime(hoy.year, hoy.month);
+  }
+
+  void mover(int meses) => state = DateTime(state.year, state.month + meses);
+}
+
+final mesSeleccionadoProvider =
+    NotifierProvider<MesSeleccionado, DateTime>(MesSeleccionado.new);
+
 final categoriasProvider =
     StreamProvider.family<List<Categoria>, bool>((ref, esIngreso) {
   return ref.watch(databaseProvider).verCategorias(esIngreso);
 });
 
-/// Movimientos del mes indicado. Cuando agregas o borras uno,
-/// la pantalla se actualiza sola.
+final cuentasProvider = StreamProvider<List<Cuenta>>((ref) {
+  return ref.watch(databaseProvider).verCuentas();
+});
+
+final cuentasConSaldoProvider = StreamProvider<List<CuentaConSaldo>>((ref) {
+  return ref.watch(databaseProvider).verCuentasConSaldo();
+});
+
 final movimientosDelMesProvider =
     StreamProvider.family<List<MovimientoConCategoria>, DateTime>((ref, mes) {
   return ref.watch(databaseProvider).verMovimientosDelMes(mes);
+});
+
+final movimientosEntreProvider = StreamProvider.family<List<Movimiento>,
+    ({DateTime inicio, DateTime fin})>((ref, rango) {
+  return ref.watch(databaseProvider).verMovimientosEntre(rango.inicio, rango.fin);
+});
+
+final presupuestosProvider = StreamProvider<List<Presupuesto>>((ref) {
+  return ref.watch(databaseProvider).verPresupuestos();
+});
+
+final metasProvider = StreamProvider<List<Meta>>((ref) {
+  return ref.watch(databaseProvider).verMetas();
 });
