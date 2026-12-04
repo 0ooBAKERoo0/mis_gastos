@@ -3,6 +3,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:mis_gastos/data/providers.dart';
+import 'package:mis_gastos/features/bloqueo/bloqueo.dart';
 import 'package:mis_gastos/features/principal/pantalla_principal.dart';
 
 Future<void> main() async {
@@ -32,6 +33,8 @@ class MisGastosApp extends ConsumerWidget {
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
+      // El bloqueo envuelve todas las pantallas.
+      builder: (context, child) => Bloqueo(child: child ?? const SizedBox()),
       home: const PantallaPrincipal(),
     );
   }

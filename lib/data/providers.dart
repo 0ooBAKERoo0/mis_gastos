@@ -58,6 +58,21 @@ final recurrentesProvider = StreamProvider<List<RecurrenteConDetalle>>((ref) {
   return ref.watch(databaseProvider).verRecurrentes();
 });
 
+/// ¿Hay PIN configurado?
+final pinActivoProvider = StreamProvider<bool>((ref) {
+  return ref.watch(databaseProvider).verPreferencia('pin_hash').map((v) => v != null);
+});
+
+/// ¿Desbloquear también con huella?
+final huellaActivaProvider = StreamProvider<bool>((ref) {
+  return ref.watch(databaseProvider).verPreferencia('huella').map((v) => v == 'si');
+});
+
+/// ¿Recordatorios (notificaciones) encendidos?
+final recordatoriosProvider = StreamProvider<bool>((ref) {
+  return ref.watch(databaseProvider).verPreferencia('recordatorios').map((v) => v == 'si');
+});
+
 /// Tema elegido en Ajustes: sistema (por defecto), claro u oscuro.
 final temaProvider = StreamProvider<ThemeMode>((ref) {
   return ref.watch(databaseProvider).verPreferencia('tema').map((valor) => switch (valor) {

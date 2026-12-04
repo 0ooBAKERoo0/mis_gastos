@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mis_gastos/core/notificaciones.dart';
 import 'package:mis_gastos/data/providers.dart';
 import 'package:mis_gastos/features/ahorros/metas_screen.dart';
 import 'package:mis_gastos/features/cuentas/cuentas_screen.dart';
@@ -26,7 +27,14 @@ class _PantallaPrincipalState extends ConsumerState<PantallaPrincipal> {
   }
 
   Future<void> _generarRecurrentes() async {
-    final creados = await ref.read(databaseProvider).generarRecurrentes();
+    final db = ref.read(databaseProvider);
+    final creados = await db.generarRecurrentes();
+    // Reprograma los recordatorios con las fechas al día.
+    try {
+      await Notificaciones.programar(db);
+    } catch (_) {
+      // Si fallan las notificaciones, la app sigue funcionando.
+    }
     if (creados == 0 || !mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(creados == 1

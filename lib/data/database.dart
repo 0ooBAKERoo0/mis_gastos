@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 
@@ -404,7 +406,7 @@ class AppDatabase extends _$AppDatabase {
   }
 
   /// Movimientos con su categoría y cuenta, opcionalmente entre dos fechas.
-    JoinedSelectStatement<HasResultSet, dynamic> _conDetalle({
+  JoinedSelectStatement<HasResultSet, dynamic> _conDetalle({
     DateTime? inicio,
     DateTime? fin,
   }) {
@@ -609,5 +611,106 @@ class AppDatabase extends _$AppDatabase {
     await into(preferencias).insertOnConflictUpdate(
       PreferenciasCompanion.insert(clave: clave, valor: valor),
     );
+  }
+
+  Future<String?> leerPreferencia(String clave) async {
+    final p = await (select(preferencias)..where((t) => t.clave.equals(clave)))
+        .getSingleOrNull();
+    return p?.valor;
+  }
+
+  Future<void> borrarPreferencia(String clave) async {
+    await (delete(preferencias)..where((t) => t.clave.equals(clave))).go();
+  }
+
+  // ─────────── Para los recordatorios (Fase 3B) ───────────
+
+  Future<List<Recurrente>> recurrentesActivos() =>
+      (select(recurrentes)..where((r) => r.activo.equals(true))).get();
+
+  Future<List<CuentaConSaldo>> cuentasConSaldo() => verCuentasConSaldo().first;
+
+  // ─────────── Respaldo y restauración (Fase 3B) ───────────
+
+  /// Claves que NO viajan en el respaldo, para no quedarte bloqueado
+  /// al restaurar en otro celular.
+  static const _preferenciasPrivadas = {'pin_hash', 'huella'};
+
+  /// Todos tus datos en un texto JSON.
+  Future<String> respaldoJson() async {
+    final prefs = await select(preferencias).get();
+    final datos = <String, dynamic>{
+      'app': 'mis_gastos',
+      'version': schemaVersion,
+      'fecha': DateTime.now().toIso8601String(),
+      'cuentas': [for (final x in await select(cuentas).get()) x.toJson()],
+      'categorias': [for (final x in await select(categorias).get()) x.toJson()],
+      'movimientos': [for (final x in await select(movimientos).get()) x.toJson()],
+      'transferencias': [for (final x in await select(transferencias).get()) x.toJson()],
+      'presupuestos': [for (final x in await select(presupuestos).get()) x.toJson()],
+      'metas': [for (final x in await select(metas).get()) x.toJson()],
+      'recurrentes': [for (final x in await select(recurrentes).get()) x.toJson()],
+      'preferencias': [
+        for (final x in prefs)
+          if (!_preferenciasPrivadas.contains(x.clave)) x.toJson(),
+      ],
+    };
+    return jsonEncode(datos);
+  }
+
+  /// Reemplaza TODOS los datos por los del respaldo.
+  /// Si algo falla, no se cambia nada (todo va en una transacción).
+  Future<void> restaurarJson(String texto) async {
+    final datos = jsonDecode(texto);
+    if (datos is! Map<String, dynamic> || datos['app'] != 'mis_gastos') {
+      throw const FormatException('Este archivo no es un respaldo de Mis gastos');
+    }
+    final version = datos['version'];
+    if (version is! int || version > schemaVersion) {
+      throw const FormatException(
+          'El respaldo es de una versión más nueva de la app. Actualiza la app primero.');
+    }
+
+    List<Map<String, dynamic>> lista(String clave) => [
+          for (final e in (datos[clave] as List? ?? const []))
+            Map<String, dynamic>.from(e as Map),
+        ];
+
+    await transaction(() async {
+      await customStatement('PRAGMA defer_foreign_keys = ON');
+
+      // Borrar: primero las tablas que dependen de otras.
+      await delete(recurrentes).go();
+      await delete(presupuestos).go();
+      await delete(transferencias).go();
+      await delete(movimientos).go();
+      await delete(metas).go();
+      await delete(categorias).go();
+      await delete(cuentas).go();
+      await (delete(preferencias)
+            ..where((t) => t.clave.isNotIn(_preferenciasPrivadas.toList())))
+          .go();
+
+      // Insertar: primero las tablas de las que dependen otras.
+      await batch((b) {
+        b.insertAll(cuentas, [for (final j in lista('cuentas')) Cuenta.fromJson(j)]);
+        b.insertAll(categorias, [for (final j in lista('categorias')) Categoria.fromJson(j)]);
+        b.insertAll(movimientos, [for (final j in lista('movimientos')) Movimiento.fromJson(j)]);
+        b.insertAll(
+            transferencias, [for (final j in lista('transferencias')) Transferencia.fromJson(j)]);
+        b.insertAll(
+            presupuestos, [for (final j in lista('presupuestos')) Presupuesto.fromJson(j)]);
+        b.insertAll(metas, [for (final j in lista('metas')) Meta.fromJson(j)]);
+        b.insertAll(recurrentes, [for (final j in lista('recurrentes')) Recurrente.fromJson(j)]);
+        b.insertAll(
+          preferencias,
+          [
+            for (final j in lista('preferencias'))
+              if (!_preferenciasPrivadas.contains(j['clave'])) Preferencia.fromJson(j),
+          ],
+          mode: InsertMode.insertOrReplace,
+        );
+      });
+    });
   }
 }
